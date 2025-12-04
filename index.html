@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Baka Naman POS Kiosk — Alpine</title>
+
+  <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
+
+  <style>
+
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', sans-serif; height: 100vh; display: flex; flex-direction: column; }
+    header { background: #a52a2a; color: white; padding: 20px; font-size: 26px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+    #logoutBtn, #addProductBtn, #transactionsBtn { padding: 8px 12px; font-size: 14px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+    #logoutBtn { background: #fff; color: #a52a2a; border-color: #a52a2a; } #logoutBtn:hover { background: #f0f0f0; }
+    #addProductBtn { display: none; background: #27ae60; color: white; border-color: #27ae60; margin-left: 10px; } #addProductBtn:hover { background: #1e8449; }
+    #transactionsBtn { display: none; background: #2980b9; color: white; border-color: #2980b9; margin-left: 10px; } #transactionsBtn:hover { background: #1c5980; }
+    .container { display: flex; flex: 1; }
+    .menu { flex: 2; background: #fff; padding: 20px; display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 20px; overflow: hidden; }
+    .menu-item { background: #f0f0f0; padding: 15px; border-radius: 12px; width: 220px; text-align: center; flex: 0 0 220px; }
+    .menu-item img { width: 100%; height: 130px; object-fit: cover; border-radius: 8px; margin-bottom: 10px; }
+    .menu-item span { display: block; font-weight: bold; margin-bottom: 10px; }
+    .menu-item input { width: 50px; padding: 5px; }
+    .menu-item button { margin-top: 10px; padding: 6px 12px; background: #a52a2a; color: white; border: none; border-radius: 6px; cursor: pointer; }
+    .menu-item button:hover { background: #7d1f1f; }
+    .cart { flex: 1; background: #f9f9f9; padding: 20px; border-left: 1px solid #ddd; display: flex; flex-direction: column; }
+    .cart h2 { margin-bottom: 15px; }
+    .cart-items { flex-grow: 1; overflow-y: auto; margin-bottom: 20px; }
+    .cart-item { display: flex; justify-content: space-between; margin-bottom: 10px; border-bottom: 1px solid #ccc; padding-bottom: 5px; }
+    .cart-item button { background: red; color: white; border: none; padding: 2px 6px; border-radius: 4px; cursor: pointer; }
+    .total { font-size: 20px; font-weight: bold; margin-top: 10px; }
+    .checkout-area { margin-top: 20px; }
+    .checkout-area input { width: 100%; padding: 10px; margin-top: 10px; }
+    .checkout-btn { margin-top: 10px; width: 100%; padding: 12px; font-size: 16px; background: #a52a2a; color: white; border: none; border-radius: 6px; cursor: pointer; }
+    .checkout-btn:hover { background: #7d1f1f; }
+    #receiptModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.7); z-index: 1000; align-items: center; justify-content: center; }
+    .modal-content { background: white; padding: 30px; border-radius: 12px; width: 500px; max-height: 80vh; overflow-y: auto; font-family: monospace; }
+    .modal-content button { margin-top: 15px; padding: 10px 20px; background: #a52a2a; color: white; border: none; border-radius: 6px; cursor: pointer; }
+    .modal-content button:hover { background: #7d1f1f; }
+  </style>
+</head>
+<body>
+
+<header>
+  <span>Baka Naman POS Kiosk</span>
+  <div>
+    <button id="logoutBtn" @click="window.location.href='public/logout.php'">Logout</button>
+    <button id="addProductBtn" x-show="role === 'admin' || role === 'superadmin'" @click="goTo('public/addProduct.php')">Add Product</button>
+    <button id="transactionsBtn" x-show="role === 'admin' || role === 'superadmin'" @click="goTo('public/transactions.php')">Transactions</button>
+  </div>
+</header>
+
+<div class="container" x-data="posApp()" x-init="init()">
+
+  <!-- Menu -->
+  <div class="menu" id="menu">
+    <template x-for="product in products" :key="product.id">
+      <div class="menu-item" :data-name="product.name" :data-price="product.price">
+        <img :src="product.image_path || ('assets2/' + product.name.toLowerCase().replace(/[^a-z0-9]+/g,'_') + '.jpg')" :alt="product.name">
+        <span x-text="product.name + ' - ₱' + Number(product.price).toFixed(2)"></span>
+        <input type="number" min="1" x-model.number="product.qty" />
+        <button @click="addToCart(product)">Add</button>
+      </div>
+    </template>
+
+    <template x-if="products.length === 0">
+      <div style="padding:20px">No products found.</div>
+    </template>
+  </div>
+
+  <!-- Cart -->
+  <div class="cart">
+    <h2>Your Order</h2>
+    <div class="cart-items">
+      <template x-for="(item, index) in cart" :key="index">
+        <div class="cart-item">
+          <span x-text="item.name + ' x' + item.quantity"></span>
+          <span x-text="'₱' + (item.price * item.quantity).toFixed(2)"></span>
+          <button @click="removeFromCart(index)">X</button>
+        </div>
+      </template>
+
+      <template x-if="cart.length === 0">
+        <div style="color:#666">Cart is empty</div>
+      </template>
+    </div>
+
+    <div class="total" x-text="'Total: ₱' + total.toFixed(2)"></div>
+
+    <div class="checkout-area">
+      <label for="amountPaid">Amount Paid:</label>
+      <input type="number" id="amountPaid" x-model.number="amountPaid" placeholder="Enter payment amount" />
+      <button class="checkout-btn" @click="checkout()">Checkout</button>
+    </div>
+  </div>
+</div>
+
+<!-- Receipt Modal (managed by Alpine data) -->
+<div x-data="{show:false}" x-show="false" id="receiptModal" style="display:flex" x-cloak></div>
+
+<div x-data x-init>
+  <div x-show="false" id="dummy"></div>
+</div>
+
+<!-- Alpine app script -->
+<script>
+function posApp(){
+  return {
+    products: [],
+    cart: [],
+    role: 'cashier',
+    amountPaid: null,
+    receiptText: '',
+    total: 0,
+
+    init() {
+      this.loadProducts();
+      this.checkRole();
+    },
+
+    goTo(url) {
+      window.location.href = url;
+    },
+
+    async loadProducts() {
+      try {
+        const res = await fetch('public/fetchProducts.php');
+        const data = await res.json();
+        this.products = Array.isArray(data) ? data.map(p => ({ ...p, qty: 1 })) : [];
+      } catch (e) {
+        console.error('Failed to load products', e);
+      }
+    },
+
+    async checkRole() {
+      try {
+        const res = await fetch('public/checkRole.php');
+        const obj = await res.json();
+        this.role = obj.role || 'cashier';
+      } catch (e) {
+        console.error('Role check failed', e);
+      }
+    },
+
+    addToCart(product) {
+      const qty = Number(product.qty) || 1;
+      if (qty <= 0) { alert('Enter valid qty'); return; }
+
+      const existing = this.cart.find(i => i.name === product.name && Number(i.price) === Number(product.price));
+      if (existing) {
+        existing.quantity = Number(existing.quantity) + qty;
+      } else {
+        this.cart.push({
+          name: product.name,
+          price: Number(product.price),
+          quantity: qty
+        });
+      }
+      this.calculateTotal();
+    },
+
+    removeFromCart(index) {
+      this.cart.splice(index, 1);
+      this.calculateTotal();
+    },
+
+    calculateTotal() {
+      this.total = this.cart.reduce((acc, it) => acc + (Number(it.price) * Number(it.quantity)), 0);
+    },
+
+    async checkout() {
+      if (this.cart.length === 0) { alert('Cart empty!'); return; }
+      this.calculateTotal();
+      const total = Number(this.total);
+      const paid = Number(this.amountPaid);
+      if (isNaN(paid) || paid < total) { alert(`Not enough (≥₱${total.toFixed(2)})`); return; }
+      const change = paid - total;
+
+      // build receipt
+      let receipt = "--------------------\n";
+      for (const it of this.cart) {
+        receipt += `${it.name} x${it.quantity} - ₱${(it.price * it.quantity).toFixed(2)}\n`;
+      }
+      receipt += `--------------------\nTotal: ₱${total.toFixed(2)}\nPaid: ₱${paid.toFixed(2)}\nChange: ₱${change.toFixed(2)}\n\nThank you!`;
+
+      // post to saveOrder.php
+      try {
+        const form = new FormData();
+        form.append('cart', JSON.stringify(this.cart));
+        form.append('total', total);
+
+        const response = await fetch('public/saveOrder.php', {
+          method: 'POST',
+          body: form
+        });
+        const json = await response.json();
+
+        if (json && json.success) {
+          this.receiptText = receipt;
+          const modal = document.createElement('div');
+          modal.id = 'receiptModalTemp';
+          modal.style.position = 'fixed';
+          modal.style.top = '0';
+          modal.style.left = '0';
+          modal.style.width = '100%';
+          modal.style.height = '100%';
+          modal.style.display = 'flex';
+          modal.style.alignItems = 'center';
+          modal.style.justifyContent = 'center';
+          modal.style.background = 'rgba(0,0,0,0.7)';
+          modal.style.zIndex = 2000;
+          modal.innerHTML = `
+            <div class="modal-content">
+              <h2>🧾 Receipt</h2>
+              <pre style="white-space:pre-wrap;">${this.escapeHtml(this.receiptText)}</pre>
+              <button id="closeReceiptBtn">Close</button>
+            </div>
+          `;
+          document.body.appendChild(modal);
+          document.getElementById('closeReceiptBtn').addEventListener('click', () => {
+            document.body.removeChild(modal);
+          });
+
+          // clear cart and form
+          this.cart = [];
+          this.amountPaid = null;
+          this.calculateTotal();
+        } else {
+          alert(json && json.error ? json.error : 'Failed to save order');
+        }
+      } catch (e) {
+        console.error('Save error', e);
+        alert('Server error');
+      }
+    },
+
+    escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+  };
+}
+</script>
+
+</body>
+</html>
